@@ -35,6 +35,10 @@ caches.set_config(
 )
 
 
+def _device_cache_key(device_id: str) -> str:
+    return f"device:{device_id}"
+
+
 class HandlingType(StrEnum):
     SKIP = "skip"
     ATTEMPT = "attempt"
@@ -50,7 +54,7 @@ class DeviceManager:
     @staticmethod
     async def get_device(dev_id: str) -> Device:
         cache = caches.get("default")
-        device = await cache.get(dev_id)
+        device = await cache.get(_device_cache_key(dev_id))
         if device:
             return device  # type: ignore[no-any-return]
 
@@ -60,7 +64,7 @@ class DeviceManager:
             DeviceManager._hardware_default = hardware
 
         device = (await Device.get_or_create(id=dev_id, defaults={"hardware": hardware}))[0]
-        result = await cache.set(device.id, device, ttl=600)
+        result = await cache.set(_device_cache_key(device.id), device, ttl=600)
         assert result, "device being cached"
 
         return device  # type: ignore[no-any-return]
@@ -70,7 +74,7 @@ class DeviceManager:
         await device.save(update_fields=update_fields)
 
         # only update cache after a successful database save
-        result = await caches.get("default").set(device.id, device, ttl=600)
+        result = await caches.get("default").set(_device_cache_key(device.id), device, ttl=600)
         assert result, "device being cached"
 
     @staticmethod
@@ -199,7 +203,7 @@ class DeviceManager:
         device.last_state = UpdateStateEnum.RESERVED
         # the claim is already committed; only keep the cached copy coherent (no further
         # DB write).
-        result = await caches.get("default").set(device.id, device, ttl=600)
+        result = await caches.get("default").set(_device_cache_key(device.id), device, ttl=600)
         assert result, "device being cached"
         return True
 
@@ -384,7 +388,7 @@ class DeviceManager:
     async def delete_devices(ids: list[str]) -> None:
         await Device.filter(id__in=ids).delete()
         for dev_id in ids:
-            result = await caches.get("default").delete(dev_id)
+            result = await caches.get("default").delete(_device_cache_key(dev_id))
             assert result == 1, "device has been cached"
 
 

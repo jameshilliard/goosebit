@@ -50,21 +50,27 @@ def parse_descriptor(swdesc: libconf.AttrDict[Any, Any | None]) -> dict[str, Any
 
 async def parse_file(file: Path) -> dict[str, Any] | None:
     async with await open_file(file, "r+b") as f:
-        # get file size
-        size = int((await f.read(110))[54:62], 16)
-        filename = b""
-        next_byte = await f.read(1)
-        while not next_byte == b"\x00":
-            filename += next_byte
-            next_byte = await f.read(1)
-        # 4 null bytes
-        await f.read(3)
+        header = await f.read(110)
+        if len(header) != 110:
+            raise ValueError("Truncated SWUpdate image header")
+        size = int(header[54:62], 16)
+        name_size = int(header[94:102], 16)
+        if name_size < 1 or name_size > 256:
+            raise ValueError("Invalid SWUpdate filename length")
+        filename_bytes = await f.read(name_size)
+        if len(filename_bytes) != name_size or not filename_bytes.endswith(b"\x00"):
+            raise ValueError("Truncated SWUpdate filename")
+        filename = filename_bytes[:-1]
+        await f.read(-(110 + name_size) % 4)
 
         # should always be the first file
         if not filename == b"sw-description":
             return None
 
-        swdesc = libconf.loads((await f.read(size)).decode("utf-8"))
+        description = await f.read(size)
+        if len(description) != size:
+            raise ValueError("Truncated SWUpdate description")
+        swdesc = libconf.loads(description.decode("utf-8"))
 
         swdesc_attrs = parse_descriptor(swdesc)
         stat = await file.stat()

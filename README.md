@@ -61,6 +61,11 @@ postgres://user:password@host:5432/db_name
 
 The software packages managed by gooseBit are either stored on the local filesystem (`artifacts_dir` setting) or an S3-compatible object storage.
 
+### Device Requests
+
+Device requests are limited to 2 MiB by default. Raise `max_device_request_size` if your
+devices need larger payloads.
+
 ## Assumptions
 
 - Devices use [SWUpdate](https://swupdate.org) or [RAUC](https://rauc.io) + [RAUC hawkBit Updater](https://rauc-hawkbit-updater.readthedocs.io) for managing software updates.

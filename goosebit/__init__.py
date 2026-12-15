@@ -32,6 +32,7 @@ from goosebit.settings import PWD_CXT, config  # type: ignore[attr-defined]
 from goosebit.ui.nav import nav
 from goosebit.ui.static import static
 from goosebit.ui.templates import templates
+from goosebit.updater.body_limit import DeviceBodyLimitMiddleware
 from goosebit.users import create_initial_user
 
 logger = getLogger(__name__)
@@ -85,6 +86,7 @@ app = FastAPI(
         }
     ],
 )
+app.add_middleware(DeviceBodyLimitMiddleware)
 if isinstance(config.tenant, list):
     for tenant in config.tenant:
         app.include_router(updater.router, prefix=f"/{tenant}")  # type: ignore[attr-defined]

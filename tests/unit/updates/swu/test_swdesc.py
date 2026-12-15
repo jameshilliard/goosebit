@@ -161,3 +161,12 @@ async def test_parse_software_header() -> None:
         {"hw_model": "smart-gateway-mt7688", "hw_revision": "1.2.0"},
         {"hw_model": "smart-gateway-mt7688", "hw_revision": "1.2.1"},
     ]
+
+
+@pytest.mark.asyncio
+async def test_truncated_software_filename_is_rejected(tmp_path: Path) -> None:
+    source = Path(__file__).parent / "software-header.swu"
+    malformed = Path(tmp_path) / "truncated.swu"
+    await malformed.write_bytes((await source.read_bytes())[:110])
+    with pytest.raises(ValueError, match="Truncated SWUpdate filename"):
+        await parse_file(malformed)

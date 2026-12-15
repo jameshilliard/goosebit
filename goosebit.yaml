@@ -70,6 +70,9 @@ poll_time: 00:01:00
 # Maximum length of the stored log per device in characters (default 1 MiB); older output is dropped.
 #device_log_max_size: 1048576
 
+# Maximum size of a DDI POST or PUT body from a device (default 2 MiB).
+#max_device_request_size: 2097152
+
 # Maximum size of uploaded or remotely fetched software files in bytes (default: unlimited).
 #max_software_size: 536870912
 
