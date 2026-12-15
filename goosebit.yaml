@@ -51,6 +51,8 @@ poll_time: 00:01:00
 
 #  The external URL to validate tokens (to be used with "mode: external")
 #  external_url: http://localhost:8000/auth
+#  The service must return 200 JSON {"device_id": "<identity bound to validated token>"}.
+#  The requested ID is sent in X-GooseBit-Device-ID, but must not simply be echoed.
 
 #  External mode, one of: bearer, json (to be used with "mode: external")
 #  external_mode: json

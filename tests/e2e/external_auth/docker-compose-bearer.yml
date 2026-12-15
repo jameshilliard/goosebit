@@ -8,6 +8,7 @@ services:
       - "8000:8000"
     environment:
       - AUTH_TOKEN=3edbb7d0ef83daa4fa688620512204cb # gitleaks:allow
+      - AUTH_DEVICE_ID=test-device
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 3s
@@ -41,6 +42,7 @@ services:
       dockerfile: Dockerfile
     environment:
       - AUTH_TOKEN=3edbb7d0ef83daa4fa688620512204cb # gitleaks:allow
+      - DEVICE_ID=test-device
     depends_on:
       goosebit:
         condition: service_healthy

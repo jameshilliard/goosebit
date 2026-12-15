@@ -1,11 +1,13 @@
 from typing import Any, Dict
+from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from httpx import AsyncClient
 
 from goosebit.db.models import Device
 from goosebit.settings import config
-from goosebit.settings.schema import DeviceAuthMode
+from goosebit.settings.schema import DeviceAuthMode, ExternalAuthMode
 
 
 async def _api_device_get(device_auth_async_client: AsyncClient, dev_id: str) -> Dict[str, Any]:
@@ -255,3 +257,33 @@ async def test_poll_external_unknown_device_rejected(async_client: AsyncClient, 
     # rejected before the external service is contacted
     assert response.json()["detail"].startswith("Unknown device")
     assert await Device.get_or_none(id="new-device") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("external_mode", [ExternalAuthMode.BEARER, ExternalAuthMode.JSON])
+async def test_external_token_cannot_access_another_device(
+    async_client: AsyncClient, test_data: Dict[str, Any], monkeypatch: Any, external_mode: ExternalAuthMode
+) -> None:
+    owner = test_data["device_authentication"]
+    other = test_data["device_no_authentication"]
+    monkeypatch.setattr(config.device_auth, "enable", True)
+    monkeypatch.setattr(config.device_auth, "mode", DeviceAuthMode.EXTERNAL)
+    monkeypatch.setattr(config.device_auth, "external_mode", external_mode)
+    monkeypatch.setattr(config.device_auth, "external_url", "http://auth.test/check")
+    monkeypatch.setattr(config.device_auth, "allow_unknown_devices", False)
+
+    external_client = AsyncMock()
+    external_client.__aenter__.return_value = external_client
+    external_client.post.return_value = httpx.Response(200, json={"device_id": owner.id})
+    with patch("goosebit.updater.routes.httpx.AsyncClient", return_value=external_client):
+        rejected = await async_client.get(
+            f"/DEFAULT/controller/v1/{other.id}", headers={"Authorization": "TargetToken owner-token"}
+        )
+        accepted = await async_client.get(
+            f"/DEFAULT/controller/v1/{owner.id}", headers={"Authorization": "TargetToken owner-token"}
+        )
+    assert rejected.status_code == 401
+    assert accepted.status_code == 200
+    assert (await Device.get(id=other.id)).last_seen is None
+    assert external_client.post.call_args_list[0].kwargs["headers"]["X-GooseBit-Device-ID"] == other.id
+    assert external_client.post.call_args_list[1].kwargs["headers"]["X-GooseBit-Device-ID"] == owner.id

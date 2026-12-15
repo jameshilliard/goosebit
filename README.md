@@ -46,6 +46,11 @@ Alternatively, a JSON string can be assigned:
 GOOSEBIT_DEVICE_AUTH='{"enable": true}'
 ```
 
+External device authentication must return HTTP 200 with a JSON object containing the
+validated token's bound `device_id`. gooseBit sends the requested device ID in the
+`X-GooseBit-Device-ID` header for context; the auth service must derive the returned identity
+from the token rather than echoing that header.
+
 [goosebit.yaml]: https://github.com/UpstreamDataInc/goosebit/blob/master/goosebit.yaml
 
 ### Database

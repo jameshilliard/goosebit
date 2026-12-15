@@ -28,3 +28,8 @@ Enable the plugin in `goosebit.yaml` (or set the corresponding environment varia
 plugins:
   - goosebit_forwarded_header
 ```
+
+Only loopback proxies are trusted by default. If the reverse proxy connects from another
+address, set `GOOSEBIT_FORWARDED_TRUSTED_PROXIES` to its IP address or a comma-separated list
+of IP addresses/CIDRs. The proxy must remove any client-supplied `Forwarded` header before
+setting its own; otherwise clients could still spoof the original address, scheme, and host.

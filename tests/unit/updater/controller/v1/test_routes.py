@@ -1,3 +1,4 @@
+import asyncio
 import time
 from datetime import UTC, datetime
 from typing import Any, Dict
@@ -9,6 +10,7 @@ from httpx import AsyncClient
 from goosebit.db.models import Device, Hardware, Rollout, Software, UpdateStateEnum
 from goosebit.device_manager import DeviceManager, get_device
 from goosebit.settings import config
+from goosebit.settings.schema import DeviceAuthMode
 
 DEVICE_ID = "221326d9-7873-418e-960c-c074026a3b7c"
 
@@ -141,6 +143,56 @@ async def _feedback(
         },
     )
     assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_untrusted_device_cannot_replay_or_forge_rollout_feedback(
+    async_client: AsyncClient, test_data: Dict[str, Any], monkeypatch: Any
+) -> None:
+    device = await get_device(dev_id=test_data["device_rollout"].id)
+    software = test_data["software_release"]
+    rollout = test_data["rollout_default"]
+    await DeviceManager.update_auth_token(device, "device-secret")
+    monkeypatch.setattr(config.device_auth, "enable", True)
+    monkeypatch.setattr(config.device_auth, "mode", DeviceAuthMode.STRICT)
+    headers = {"Authorization": "TargetToken device-secret"}
+    path = f"/DEFAULT/controller/v1/{device.id}/deploymentBase/{software.id}/feedback"
+    feedback = {"status": {"execution": "closed", "result": {"finished": "success"}}}
+
+    before_poll = await async_client.post(path, headers=headers, json=feedback)
+    assert before_poll.status_code == 409
+    assert (await Rollout.get(id=rollout.id)).success_count == 0
+
+    poll = await async_client.get(f"/DEFAULT/controller/v1/{device.id}", headers=headers)
+    assert poll.status_code == 200
+    assert "deploymentBase" in poll.json()["_links"]
+    wrong_action = await async_client.post(
+        f"/DEFAULT/controller/v1/{device.id}/deploymentBase/{software.id + 100}/feedback",
+        headers=headers,
+        json=feedback,
+    )
+    assert wrong_action.status_code == 409
+    first = await async_client.post(path, headers=headers, json=feedback)
+    replay = await async_client.post(path, headers=headers, json=feedback)
+    assert first.status_code == 200
+    assert replay.status_code == 409
+    assert (await Rollout.get(id=rollout.id)).success_count == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_closes_count_only_once(async_client: AsyncClient, test_data: Dict[str, Any]) -> None:
+    device = test_data["device_rollout"]
+    software = test_data["software_release"]
+    rollout = test_data["rollout_default"]
+    await _poll(async_client, device.id, software)
+    path = f"/DEFAULT/controller/v1/{device.id}/deploymentBase/{software.id}/feedback"
+    feedback = {"status": {"execution": "closed", "result": {"finished": "success"}}}
+    responses = await asyncio.gather(
+        async_client.post(path, json=feedback),
+        async_client.post(path, json=feedback),
+    )
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    assert (await Rollout.get(id=rollout.id)).success_count == 1
 
 
 async def _cancel_feedback(async_client: AsyncClient, device_id: str, action_id: int) -> None:
@@ -373,9 +425,13 @@ async def test_update_logs_and_progress(async_client: AsyncClient, test_data: Di
 
     await _assert_log_lines(async_client, device, 3)
 
-    # fake installation start confirmation to check clearing of logs
-    await _feedback(async_client, device.id, software, "none", "proceeding", "Downloaded 1%")
-    await _assert_log_lines(async_client, device, 1)
+    # A late report cannot restart an installation that was already closed.
+    response = await async_client.post(
+        f"/DEFAULT/controller/v1/{device.id}/deploymentBase/{software.id}/feedback",
+        json={"status": {"execution": "proceeding", "result": {"finished": "none"}, "details": ["Downloaded 1%"]}},
+    )
+    assert response.status_code == 409
+    await _assert_log_lines(async_client, device, 3)
 
 
 @pytest.mark.asyncio

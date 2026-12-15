@@ -3,6 +3,7 @@ import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 VALID_TOKEN = os.getenv("AUTH_TOKEN")
+AUTH_DEVICE_ID = os.getenv("AUTH_DEVICE_ID")
 
 
 class AuthHandler(BaseHTTPRequestHandler):
@@ -26,7 +27,7 @@ class AuthHandler(BaseHTTPRequestHandler):
                 self._send_response(401, "Invalid token")
             else:
                 if auth_header[7:] == VALID_TOKEN:
-                    self._send_response(200, "Authenticated")
+                    self._send_response(200, "Authenticated", AUTH_DEVICE_ID)
                 else:
                     self._send_response(401, "Invalid token")
         else:
@@ -42,7 +43,7 @@ class AuthHandler(BaseHTTPRequestHandler):
                 data = json.loads(payload.decode("utf-8"))
 
                 if data.get("token") == VALID_TOKEN:
-                    self._send_response(200, "Authenticated")
+                    self._send_response(200, "Authenticated", AUTH_DEVICE_ID)
                 else:
                     self._send_response(401, "Invalid token")
 
@@ -51,11 +52,14 @@ class AuthHandler(BaseHTTPRequestHandler):
             except Exception:
                 self._send_response(500, "Internal server error")
 
-    def _send_response(self, code: int = 200, message: str = "Unathorized") -> None:
+    def _send_response(self, code: int = 200, message: str = "Unathorized", device_id: str | None = None) -> None:
         self.send_response(code)
         self.send_header("Content-type", "application/json")
         self.end_headers()
-        self.wfile.write(json.dumps({"message": message}).encode())
+        body = {"message": message}
+        if device_id is not None:
+            body["device_id"] = device_id
+        self.wfile.write(json.dumps(body).encode())
 
 
 if __name__ == "__main__":

@@ -9,8 +9,9 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
+from tortoise.expressions import F
 
-from goosebit.db.models import Device, Software, UpdateStateEnum
+from goosebit.db.models import Device, Rollout, Software, UpdateStateEnum
 from goosebit.device_manager import DeviceManager, HandlingType, get_device
 from goosebit.settings import config
 from goosebit.storage import storage
@@ -151,17 +152,62 @@ async def deployment_base(
 
 @router.post("/{dev_id}/deploymentBase/{action_id}/feedback")
 async def deployment_feedback(
-    _: Request, data: FeedbackSchema, action_id: int, device: Device = Depends(get_device)
+    _request: Request, data: FeedbackSchema, action_id: int, device: Device = Depends(get_device)
 ) -> dict[str, str]:
+    # Device feedback is untrusted: it must refer to an update that this device actually claimed.
+    device = await Device.get(id=device.id)
+    if device.last_state not in (UpdateStateEnum.RESERVED, UpdateStateEnum.RUNNING):
+        raise HTTPException(409, "No deployment is in progress for this device")
+    if action_id < -1:
+        raise HTTPException(409, "Feedback does not match the current deployment")
+    if action_id == -1:
+        if device.last_state == UpdateStateEnum.RESERVED:
+            _, expected_software = await DeviceManager.get_update(device)
+            if expected_software is not None:
+                raise HTTPException(409, "Feedback does not match the current deployment")
+        elif getattr(device, "running_software_id", None) is not None:
+            raise HTTPException(409, "Feedback does not match the current deployment")
+    else:
+        if device.last_state == UpdateStateEnum.RUNNING:
+            expected_id = getattr(device, "running_software_id", None)
+        else:
+            _, expected_software = await DeviceManager.get_update(device)
+            expected_id = expected_software.id if expected_software else None
+        if expected_id is not None and expected_id != action_id:
+            raise HTTPException(409, "Feedback does not match the current deployment")
+        if expected_id is None and device.last_state == UpdateStateEnum.RESERVED:
+            raise HTTPException(409, "Feedback does not match the current deployment")
+        if expected_id is None and device.last_state == UpdateStateEnum.RUNNING:
+            # The software may have been deleted while installing. An existing different
+            # software ID must not be substituted into its feedback.
+            if await Software.get_or_none(id=action_id) is not None:
+                raise HTTPException(409, "Feedback does not match the current deployment")
+
     if data.status.execution == FeedbackStatusExecutionState.PROCEEDING:
-        if device and device.last_state != UpdateStateEnum.RUNNING:
+        if device.last_state != UpdateStateEnum.RUNNING:
+            promoted = await Device.filter(id=device.id, last_state=UpdateStateEnum.RESERVED).update(
+                last_state=UpdateStateEnum.RUNNING
+            )
+            if not promoted:
+                raise HTTPException(409, "Deployment is no longer reserved")
+            device.last_state = UpdateStateEnum.RUNNING
             software = await Software.get_or_none(id=action_id)
             await DeviceManager.deployment_action_start(device, software)
-            await DeviceManager.update_device_state(device, UpdateStateEnum.RUNNING)
 
         logger.debug(f"Installation in progress, device={device.id}")
 
     elif data.status.execution == FeedbackStatusExecutionState.CLOSED:
+        target_state = (
+            UpdateStateEnum.ERROR
+            if data.status.result.finished == FeedbackStatusResultFinished.FAILURE
+            else UpdateStateEnum.FINISHED
+        )
+        claimed = await Device.filter(
+            id=device.id, last_state__in=(UpdateStateEnum.RESERVED, UpdateStateEnum.RUNNING)
+        ).update(last_state=target_state)
+        if not claimed:
+            raise HTTPException(409, "Deployment feedback was already closed")
+        device.last_state = target_state
         await DeviceManager.update_force_update(device, False)
 
         reported_software = await Software.get_or_none(id=action_id)
@@ -170,13 +216,10 @@ async def deployment_feedback(
         # and handled like SUCCESS.
         if data.status.result.finished in [FeedbackStatusResultFinished.SUCCESS, FeedbackStatusResultFinished.NONE]:
             await DeviceManager.deployment_action_success(device)
-            await DeviceManager.update_device_state(device, UpdateStateEnum.FINISHED)
-
             rollout = await DeviceManager.get_rollout(device)
             if rollout:
                 if rollout.software == reported_software:
-                    rollout.success_count += 1
-                    await rollout.save()
+                    await Rollout.filter(id=rollout.id).update(success_count=F("success_count") + 1)
                 else:
                     # edge case where device update mode got changed while update was running
                     logging.warning(
@@ -191,13 +234,10 @@ async def deployment_feedback(
             logger.debug(f"Installation successful, software={software_version}, device={device.id}")
 
         elif data.status.result.finished == FeedbackStatusResultFinished.FAILURE:
-            await DeviceManager.update_device_state(device, UpdateStateEnum.ERROR)
-
             rollout = await DeviceManager.get_rollout(device)
             if rollout:
                 if rollout.software == reported_software:
-                    rollout.failure_count += 1
-                    await rollout.save()
+                    await Rollout.filter(id=rollout.id).update(failure_count=F("failure_count") + 1)
                 else:
                     # edge case where device update mode got changed while update was running
                     logging.warning(
@@ -217,6 +257,9 @@ async def deployment_feedback(
     except AttributeError:
         logging.warning(f"No details to update device update log, device={device.id}")
 
+    # A concurrent close can win after this request loads the device. Never leave a
+    # cached copy that could report the deployment as running again.
+    await DeviceManager.invalidate_device(device.id)
     return {"id": str(action_id)}
 
 

@@ -74,6 +74,12 @@ class DeviceManager:
         assert result, "device being cached"
 
     @staticmethod
+    async def invalidate_device(device_id: str) -> None:
+        cache = caches.get("default")
+        await cache.delete(device_id)
+        await cache.delete(f"device:{device_id}")
+
+    @staticmethod
     async def update_auth_token(device: Device, auth_token: str) -> None:
         device.auth_token = auth_token
         await DeviceManager.save_device(device, update_fields=["auth_token"])
